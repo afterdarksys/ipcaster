@@ -1,0 +1,53 @@
+{
+  "name": "Advanced Vulnerability and Service Probes",
+  "version": "1.0.0",
+  "policies": [
+    {
+      "id": "smtp-phish-simulation",
+      "description": "Connects to SMTP, performs EHLO, and sends a simulated base64 encoded attachment to test email filtering.",
+      "protocol": "tcp",
+      "ports": [25, 587],
+      "scan_type": "connect", 
+      "interactions": [
+        { "action": "expect", "pattern": "^220 ", "timeout_ms": 3000 },
+        { "action": "send", "data": "EHLO test.local\r\n" },
+        { "action": "expect", "pattern": "^250 ", "timeout_ms": 2000 },
+        { "action": "send", "data": "MAIL FROM:<tester@local.test>\r\n" },
+        { "action": "expect", "pattern": "^250 " },
+        { "action": "send", "data": "RCPT TO:<admin@target.local>\r\n" },
+        { "action": "expect", "pattern": "^250|251 " },
+        { "action": "send", "data": "DATA\r\n" },
+        { "action": "expect", "pattern": "^354 " },
+        { "action": "send_base64", "data": "U3ViamVjdDogU2VjdXJpdHkgQXVkaXQnczsKTUlNRS1WZXJzaW9uOiAxLjAKQ29udGVudC1UeXBlOiB0ZXh0L3BsYWlu\r\n", "description": "This is a base64 encoded payload holding some benign email headers/bodies" },
+        { "action": "send", "data": "\r\n.\r\n" },
+        { "action": "expect", "pattern": "^250 ", "save_as": "smtp_send_result" },
+        { "action": "send", "data": "QUIT\r\n" }
+      ]
+    },
+    {
+      "id": "stealth-xmas",
+      "description": "Performs a TCP XMAS scan (FIN, PSH, URG flags set) which bypasses simplistic stateful firewalls on older systems.",
+      "protocol": "tcp",
+      "ports": [22, 25, 80, 443, 3389],
+      "scan_type": "xmas"
+    },
+    {
+      "id": "stealth-syn",
+      "description": "Half-open TCP SYN scan. Fast and relatively stealthy.",
+      "protocol": "tcp",
+      "ports": [80, 443],
+      "scan_type": "syn"
+    },
+    {
+      "id": "udp-dns-bind-version",
+      "description": "Sends a raw UDP packet requesting the BIND version (version.bind chaos txt)",
+      "protocol": "udp",
+      "ports": [53],
+      "scan_type": "udp_payload",
+      "interactions": [
+         { "action": "send_hex", "data": "a1b2000000010000000000000776657273696f6e0462696e640000100003", "description": "DNS Query for version.bind CHAOS TXT" },
+         { "action": "read_all", "timeout_ms": 2000, "save_as": "bind_version_raw" }
+      ]
+    }
+  ]
+}

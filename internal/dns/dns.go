@@ -47,5 +47,27 @@ func Test(target string) *output.DNSResult {
 		res.LBDetected = true
 	}
 
+	// Try anycast detection on the first resolved IP
+	if len(recordList) > 0 {
+		isAnycast, pop := CheckAnycastCHAOS(recordList[0])
+		if isAnycast {
+			res.IsAnycast = true
+			res.PopID = pop
+		}
+	} else {
+		// If it's an IP address itself, just try it directly
+		if net.ParseIP(target) != nil {
+			isAnycast, pop := CheckAnycastCHAOS(target)
+			if isAnycast {
+				res.IsAnycast = true
+				res.PopID = pop
+			}
+		}
+	}
+
+	if len(recordList) > 0 {
+		res.IsGeoDNS = CheckGeoDNS(target, recordList)
+	}
+
 	return res
 }

@@ -11,7 +11,7 @@ import (
 	"ipcaster/internal/output"
 )
 
-func Test() *output.RoutingResult {
+func Test(targetIP string) *output.RoutingResult {
 	res := &output.RoutingResult{}
 
 	// 1. Get Default Gateway (Simple cross-platform heuristic)
@@ -32,6 +32,15 @@ func Test() *output.RoutingResult {
 				res.Protocols = append(res.Protocols, name)
 			}
 		}
+	}
+
+	// 3. Check for Routing Daemons
+	daemons := []string{"bird", "frr", "bgpd", "ospfd", "zebra", "gobgp"}
+	res.Daemons = checkProcesses(daemons)
+
+	// 4. Get specific route for target
+	if targetIP != "" {
+		res.TargetRoute = getTargetRoute(targetIP)
 	}
 
 	return res
@@ -82,4 +91,45 @@ func getDefaultGateway() string {
 		}
 	}
 	return "Unknown"
+}
+
+func getTargetRoute(target string) string {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "darwin" || runtime.GOOS == "freebsd" {
+		cmd = exec.Command("route", "-n", "get", target)
+	} else if runtime.GOOS == "linux" {
+		cmd = exec.Command("ip", "route", "get", target)
+	} else {
+		return ""
+	}
+
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	
+	lines := strings.Split(string(out), "\n")
+	if len(lines) > 0 {
+		return strings.TrimSpace(lines[0])
+	}
+	return ""
+}
+
+func checkProcesses(names []string) []string {
+	var found []string
+	cmd := exec.Command("ps", "-e")
+	out, err := cmd.Output()
+	if err != nil {
+		return found
+	}
+
+	outputStr := string(out)
+	for _, name := range names {
+		// naive check: if the process name appears in `ps -e` out.
+		// A more robust check could match word boundaries or use gopsutil
+		if strings.Contains(outputStr, " "+name) || strings.Contains(outputStr, "/"+name) {
+			found = append(found, name)
+		}
+	}
+	return found
 }
