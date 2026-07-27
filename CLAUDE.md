@@ -31,3 +31,30 @@ The entry point `cmd/ipcaster/main.go` orchestrates a set of independent probe m
 - `output/` — report rendering across JSON/TOML/YAML/CSV/HTML.
 
 Main collects each module's results and passes them to `output` for formatting. When adding or changing a probe, cross-check `TODO.md` for the intended behavior and current completion state before editing.
+
+## Starlark plugins
+
+Pass `--plugins <directory>` to run every `*.star` file after diagnostics. A
+plugin must define `analyze(result_json)`, where `result_json` is the complete
+JSON report as a string. Return a finding string, a list/tuple of finding
+strings, or `None`. Findings are included in `plugin_findings` and the text
+report. Invalid plugins make the command fail after all plugins have been
+attempted, so a bad script cannot hide findings from the remaining scripts.
+
+```python
+def analyze(result_json):
+    if '"packet_loss":100' in result_json:
+        return "target did not respond to any probes"
+    return None
+```
+
+## NTP client
+
+Use `--ntp` to make a single NTPv4 UDP request to the target (or select another
+UDP port for a test server). The command returns the server stratum, reference
+identifier, transmit time, local clock offset, and network round-trip time.
+
+```bash
+go run ./cmd/ipcaster --target time.cloudflare.com --ntp --json
+go run ./cmd/ipcaster --target 127.0.0.1 --ntp --ntp-port 9123
+```

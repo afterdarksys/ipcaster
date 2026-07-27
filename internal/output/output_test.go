@@ -35,3 +35,13 @@ func TestFormatTextIncludesCollectedResults(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatTextIncludesNTPResult(t *testing.T) {
+	r := &Result{NTP: &NTPResult{Server: "time.example", Port: 123, Stratum: 2, OffsetMs: 1.25, RoundTripMs: 3.5}}
+	if got := formatText(r, false); !strings.Contains(got, "[NTP]") || !strings.Contains(got, "time.example:123") {
+		t.Fatalf("text output omitted NTP result: %q", got)
+	}
+	if got := formatTextOptions(r, false, false, true); !strings.Contains(got, "ntp_server=time.example:123") {
+		t.Fatalf("terse output omitted NTP result: %q", got)
+	}
+}

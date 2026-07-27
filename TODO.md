@@ -158,7 +158,7 @@ The current implementation is a rough prototype with limited capabilities:
 
 ### 10. Architecture Improvements (Priority: HIGH)
 
-- [ ] Plugin architecture for test modules
+- [x] Plugin architecture for test modules (Starlark `analyze(result_json)` plugins)
 - [ ] Configurable test selection (skip expensive tests)
 - [ ] Parallel test execution with timeout controls
 - [ ] Caching for external API calls (BGP, WHOIS, GeoIP)
@@ -202,7 +202,7 @@ The current implementation is a rough prototype with limited capabilities:
 ### Phase 4: Polish (Week 7)
 
 - [ ] Configuration file support
-- [ ] Plugin architecture
+- [x] Plugin architecture
 - [ ] Performance optimization
 - [ ] Documentation and examples
 

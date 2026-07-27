@@ -68,6 +68,9 @@ func main() {
 	pflag.Int("load-concurrency", 5, "Concurrent load-test workers (maximum 50)")
 	pflag.Int("load-rate", 10, "Aggregate load-test request rate per second (maximum 100; 0 unrestricted)")
 	pflag.String("load-proxy", "", "HTTP proxy URL used only by --load-test")
+	pflag.Bool("ntp", false, "Query the target as an NTP server")
+	pflag.Int("ntp-port", 123, "UDP port used with --ntp")
+	pflag.Duration("ntp-timeout", 5*time.Second, "NTP response timeout")
 	pflag.Parse()
 
 	viper.BindPFlags(pflag.CommandLine)
@@ -122,6 +125,34 @@ func main() {
 	loadConcurrency := viper.GetInt("load-concurrency")
 	loadRate := viper.GetInt("load-rate")
 	loadProxy := viper.GetString("load-proxy")
+	ntpProbe := viper.GetBool("ntp")
+	ntpPort := viper.GetInt("ntp-port")
+	ntpTimeout := viper.GetDuration("ntp-timeout")
+
+	if ntpProbe {
+		ntpResult, err := network.QueryNTP(network.NTPConfig{Server: target, Port: ntpPort, Timeout: ntpTimeout})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "NTP error: %v\n", err)
+			os.Exit(1)
+		}
+		res := &output.Result{NTP: &output.NTPResult{
+			Server: ntpResult.Server, Port: ntpResult.Port, Version: ntpResult.Version, Stratum: ntpResult.Stratum,
+			LeapIndicator: ntpResult.LeapIndicator, ReferenceID: ntpResult.ReferenceID,
+			ServerTime: ntpResult.ServerTime.UTC().Format(time.RFC3339Nano), OffsetMs: float64(ntpResult.Offset) / float64(time.Millisecond),
+			RoundTripMs: float64(ntpResult.RoundTrip) / float64(time.Millisecond),
+		}}
+		format := "text"
+		if jsonOutput {
+			format = "json"
+		} else if tomlOutput {
+			format = "toml"
+		}
+		if err := output.PrintWithOptions(res, format, colorOutput, verboseOutput, terseOutput); err != nil {
+			fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if loadTest {
 		if loadURL == "" {
@@ -280,7 +311,10 @@ func main() {
 
 	// Run Plugins
 	if pluginDir != "" {
-		plugin.Run(pluginDir, res)
+		if err := plugin.Run(pluginDir, res); err != nil {
+			fmt.Fprintf(os.Stderr, "Plugin Error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	// Output

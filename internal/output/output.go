@@ -20,6 +20,7 @@ type Result struct {
 	PluginFindings []string                 `json:"plugin_findings,omitempty" toml:"plugin_findings,omitempty"`
 	PortScan       []PortResult             `json:"port_scan,omitempty" toml:"port_scan,omitempty"`
 	LoadTest       *LoadTestResult          `json:"load_test,omitempty" toml:"load_test,omitempty"`
+	NTP            *NTPResult               `json:"ntp,omitempty" toml:"ntp,omitempty"`
 }
 
 type PortResult struct {
@@ -40,6 +41,18 @@ type LoadTestResult struct {
 	MaxLatencyMs    float64        `json:"max_latency_ms" toml:"max_latency_ms"`
 	ErrorSamples    []string       `json:"error_samples,omitempty" toml:"error_samples,omitempty"`
 	FirewallSignals []string       `json:"firewall_signals,omitempty" toml:"firewall_signals,omitempty"`
+}
+
+type NTPResult struct {
+	Server        string  `json:"server" toml:"server"`
+	Port          int     `json:"port" toml:"port"`
+	Version       int     `json:"version" toml:"version"`
+	Stratum       int     `json:"stratum" toml:"stratum"`
+	LeapIndicator int     `json:"leap_indicator" toml:"leap_indicator"`
+	ReferenceID   string  `json:"reference_id,omitempty" toml:"reference_id,omitempty"`
+	ServerTime    string  `json:"server_time" toml:"server_time"`
+	OffsetMs      float64 `json:"offset_ms" toml:"offset_ms"`
+	RoundTripMs   float64 `json:"round_trip_ms" toml:"round_trip_ms"`
 }
 
 type UnicastResult struct {
@@ -172,6 +185,9 @@ func formatTextOptions(r *Result, color, verbose, terse bool) string {
 		if r.Unicast != nil {
 			fmt.Fprintf(&b, "reachable=%t latency_ms=%.2f packet_loss=%.1f\n", r.Unicast.Reachable, r.Unicast.LatencyMs, r.Unicast.PacketLoss)
 		}
+		if r.NTP != nil {
+			fmt.Fprintf(&b, "ntp_server=%s:%d stratum=%d offset_ms=%.2f round_trip_ms=%.2f\n", r.NTP.Server, r.NTP.Port, r.NTP.Stratum, r.NTP.OffsetMs, r.NTP.RoundTripMs)
+		}
 		return b.String()
 	}
 	if r.Unicast != nil {
@@ -206,6 +222,9 @@ func formatTextOptions(r *Result, color, verbose, terse bool) string {
 	}
 	if r.LoadTest != nil {
 		fmt.Fprintf(&b, "%s requests=%d succeeded=%d failed=%d blocked=%d avg=%.2fms\n", section("[Load Test]"), r.LoadTest.Requests, r.LoadTest.Succeeded, r.LoadTest.Failed, r.LoadTest.Blocked, r.LoadTest.AvgLatencyMs)
+	}
+	if r.NTP != nil {
+		fmt.Fprintf(&b, "%s server=%s:%d stratum=%d offset=%.2fms round_trip=%.2fms\n", section("[NTP]"), r.NTP.Server, r.NTP.Port, r.NTP.Stratum, r.NTP.OffsetMs, r.NTP.RoundTripMs)
 	}
 	if verbose && r.Unicast != nil {
 		fmt.Fprintf(&b, "[Unicast details] Protocol: %s, Min: %.2fms, Max: %.2fms, Jitter: %.2fms\n", r.Unicast.Protocol, r.Unicast.MinLatencyMs, r.Unicast.MaxLatencyMs, r.Unicast.JitterMs)
