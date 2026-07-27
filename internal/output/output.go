@@ -19,12 +19,27 @@ type Result struct {
 	PolicyResults  []map[string]interface{} `json:"policy_results,omitempty" toml:"policy_results,omitempty"`
 	PluginFindings []string                 `json:"plugin_findings,omitempty" toml:"plugin_findings,omitempty"`
 	PortScan       []PortResult             `json:"port_scan,omitempty" toml:"port_scan,omitempty"`
+	LoadTest       *LoadTestResult          `json:"load_test,omitempty" toml:"load_test,omitempty"`
 }
 
 type PortResult struct {
 	Port    int    `json:"port" toml:"port"`
 	State   string `json:"state" toml:"state"`
 	Service string `json:"service,omitempty" toml:"service,omitempty"`
+}
+
+type LoadTestResult struct {
+	Requests        int            `json:"requests" toml:"requests"`
+	Succeeded       int            `json:"succeeded" toml:"succeeded"`
+	Failed          int            `json:"failed" toml:"failed"`
+	Blocked         int            `json:"blocked" toml:"blocked"`
+	StatusCodes     map[int]int    `json:"status_codes" toml:"status_codes"`
+	Backends        map[string]int `json:"backends,omitempty" toml:"backends,omitempty"`
+	MinLatencyMs    float64        `json:"min_latency_ms" toml:"min_latency_ms"`
+	AvgLatencyMs    float64        `json:"avg_latency_ms" toml:"avg_latency_ms"`
+	MaxLatencyMs    float64        `json:"max_latency_ms" toml:"max_latency_ms"`
+	ErrorSamples    []string       `json:"error_samples,omitempty" toml:"error_samples,omitempty"`
+	FirewallSignals []string       `json:"firewall_signals,omitempty" toml:"firewall_signals,omitempty"`
 }
 
 type UnicastResult struct {
@@ -188,6 +203,9 @@ func formatTextOptions(r *Result, color, verbose, terse bool) string {
 	}
 	for _, port := range r.PortScan {
 		fmt.Fprintf(&b, "%s %d: %s\n", section("[Port]"), port.Port, port.State)
+	}
+	if r.LoadTest != nil {
+		fmt.Fprintf(&b, "%s requests=%d succeeded=%d failed=%d blocked=%d avg=%.2fms\n", section("[Load Test]"), r.LoadTest.Requests, r.LoadTest.Succeeded, r.LoadTest.Failed, r.LoadTest.Blocked, r.LoadTest.AvgLatencyMs)
 	}
 	if verbose && r.Unicast != nil {
 		fmt.Fprintf(&b, "[Unicast details] Protocol: %s, Min: %.2fms, Max: %.2fms, Jitter: %.2fms\n", r.Unicast.Protocol, r.Unicast.MinLatencyMs, r.Unicast.MaxLatencyMs, r.Unicast.JitterMs)

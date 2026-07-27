@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"ipcaster/internal/network"
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -35,11 +36,15 @@ func ExecutePolicy(target string, policy *Policy) []ExecutionResult {
 			Captured: make(map[string]string),
 		}
 
-		if policy.ScanType == "connect" {
+		switch strings.ToLower(policy.ScanType) {
+		case "connect":
 			executeConnect(target, port, policy, &res)
-		} else {
-			res.Success = false
-			res.Logs = append(res.Logs, fmt.Sprintf("Scan type %s not yet implemented", policy.ScanType))
+		case "syn", "fin", "xmas", "null":
+			executeTCPProbe(target, port, network.TCPProbeType(strings.ToLower(policy.ScanType)), &res)
+		case "udp_payload":
+			executeUDPPayload(target, port, policy, &res)
+		default:
+			res.Logs = append(res.Logs, fmt.Sprintf("Unsupported scan type %q", policy.ScanType))
 		}
 
 		results = append(results, res)
@@ -49,7 +54,7 @@ func ExecutePolicy(target string, policy *Policy) []ExecutionResult {
 }
 
 func executeConnect(target string, port int, policy *Policy, res *ExecutionResult) {
-	address := fmt.Sprintf("%s:%d", target, port)
+	address := net.JoinHostPort(target, strconv.Itoa(port))
 	res.Logs = append(res.Logs, fmt.Sprintf("Connecting to %s via TCP", address))
 
 	conn, err := network.DialTimeout("tcp", address, 5*time.Second)
@@ -99,6 +104,11 @@ func executeConnect(target string, port int, policy *Policy, res *ExecutionResul
 				res.Logs = append(res.Logs, fmt.Sprintf("Hex decode failed: %v", err))
 				return
 			}
+			if _, err = conn.Write(decoded); err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Send Hex failed: %v", err))
+				return
+			}
 		case "send_urlencoded":
 			decoded, err := url.QueryUnescape(step.Data)
 			if err != nil {
@@ -140,12 +150,6 @@ func executeConnect(target string, port int, policy *Policy, res *ExecutionResul
 			if _, err = conn.Write(z.Bytes()); err != nil {
 				res.Success = false
 				res.Logs = append(res.Logs, fmt.Sprintf("Send gzip failed: %v", err))
-				return
-			}
-			_, err = conn.Write(decoded)
-			if err != nil {
-				res.Success = false
-				res.Logs = append(res.Logs, fmt.Sprintf("Send Hex failed: %v", err))
 				return
 			}
 		case "expect":
@@ -223,5 +227,83 @@ func executeConnect(target string, port int, policy *Policy, res *ExecutionResul
 			res.Logs = append(res.Logs, fmt.Sprintf("Unknown action: %s", step.Action))
 			return
 		}
+	}
+}
+
+func executeTCPProbe(target string, port int, kind network.TCPProbeType, res *ExecutionResult) {
+	res.Logs = append(res.Logs, fmt.Sprintf("Sending TCP %s probe to %s", strings.ToUpper(string(kind)), net.JoinHostPort(target, strconv.Itoa(port))))
+	state, err := network.ProbeTCP(target, port, kind, 5*time.Second)
+	if err != nil {
+		res.Logs = append(res.Logs, fmt.Sprintf("Probe failed: %v", err))
+		return
+	}
+	res.Success = state == "open" || state == "open|filtered"
+	res.Logs = append(res.Logs, fmt.Sprintf("Port state: %s", state))
+}
+
+// executeUDPPayload sends the first encoded or plain send interaction, then
+// records the reply. It deliberately uses a connected UDP socket so literal
+// IPv6 targets are handled by net.JoinHostPort just like IPv4 and hostnames.
+func executeUDPPayload(target string, port int, policy *Policy, res *ExecutionResult) {
+	address := net.JoinHostPort(target, strconv.Itoa(port))
+	conn, err := network.DialTimeout("udp", address, 5*time.Second)
+	if err != nil {
+		res.Logs = append(res.Logs, fmt.Sprintf("UDP connection failed: %v", err))
+		return
+	}
+	defer conn.Close()
+	var payload []byte
+	var readStep *Interaction
+	for i := range policy.Interactions {
+		step := &policy.Interactions[i]
+		if payload == nil {
+			switch step.Action {
+			case "send":
+				payload = []byte(step.Data)
+			case "send_hex":
+				payload, err = hex.DecodeString(step.Data)
+			case "send_base64":
+				payload, err = base64.StdEncoding.DecodeString(step.Data)
+			}
+			if err != nil {
+				res.Logs = append(res.Logs, fmt.Sprintf("Invalid UDP payload: %v", err))
+				return
+			}
+		}
+		if step.Action == "read_all" {
+			readStep = step
+		}
+	}
+	if payload == nil {
+		payload = []byte{0}
+	}
+	if _, err := conn.Write(payload); err != nil {
+		res.Logs = append(res.Logs, fmt.Sprintf("UDP send failed: %v", err))
+		return
+	}
+	res.Success = true
+	res.Logs = append(res.Logs, fmt.Sprintf("Sent %d UDP bytes to %s", len(payload), address))
+	if readStep == nil {
+		return
+	}
+	timeout := time.Duration(readStep.TimeoutMs) * time.Millisecond
+	if timeout == 0 {
+		timeout = 5 * time.Second
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	buf := make([]byte, 65535)
+	n, err := conn.Read(buf)
+	if err != nil {
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			res.Logs = append(res.Logs, "No UDP response (open|filtered)")
+			return
+		}
+		res.Success = false
+		res.Logs = append(res.Logs, fmt.Sprintf("UDP read failed: %v", err))
+		return
+	}
+	res.Logs = append(res.Logs, fmt.Sprintf("Read %d UDP bytes", n))
+	if readStep.SaveAs != "" {
+		res.Captured[readStep.SaveAs] = string(buf[:n])
 	}
 }

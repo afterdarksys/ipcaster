@@ -51,6 +51,23 @@ func main() {
 	pflag.String("plugins", "", "Path to directory containing .star plugin scripts")
 	pflag.String("config", "", "Path to config file")
 	pflag.String("proxy", "", "SOCKS5 or HTTP proxy URL")
+	pflag.Bool("nc", false, "Run netcat-style TCP/UDP client or listener mode")
+	pflag.Int("nc-port", 0, "Remote/listening port for --nc (defaults to --tcp-port)")
+	pflag.Bool("nc-listen", false, "Listen for one inbound netcat connection")
+	pflag.String("nc-bind", "", "Local address for --nc-listen (default: all interfaces)")
+	pflag.Bool("nc-udp", false, "Use UDP for --nc")
+	pflag.String("nc-send", "", "Write this literal payload in --nc mode")
+	pflag.String("nc-hex", "", "Write this hex payload in --nc mode")
+	pflag.Bool("nc-stdin", false, "Relay standard input in --nc mode")
+	pflag.Duration("nc-timeout", 5*time.Second, "Connect/accept timeout in --nc mode")
+	pflag.Duration("nc-read-timeout", 2*time.Second, "Response read timeout in --nc mode (0 disables)")
+	pflag.Bool("load-test", false, "Run a bounded HTTP/HTTPS load test against an authorized target")
+	pflag.String("load-url", "", "HTTP/HTTPS URL for --load-test")
+	pflag.String("load-method", "GET", "HTTP method for --load-test")
+	pflag.Duration("load-duration", 10*time.Second, "Load-test duration (maximum 1 minute)")
+	pflag.Int("load-concurrency", 5, "Concurrent load-test workers (maximum 50)")
+	pflag.Int("load-rate", 10, "Aggregate load-test request rate per second (maximum 100; 0 unrestricted)")
+	pflag.String("load-proxy", "", "HTTP proxy URL used only by --load-test")
 	pflag.Parse()
 
 	viper.BindPFlags(pflag.CommandLine)
@@ -88,6 +105,79 @@ func main() {
 	policyFile := viper.GetString("policy")
 	pluginDir := viper.GetString("plugins")
 	portsSpec := viper.GetString("ports")
+	ncMode := viper.GetBool("nc")
+	ncPort := viper.GetInt("nc-port")
+	ncListen := viper.GetBool("nc-listen")
+	ncUDP := viper.GetBool("nc-udp")
+	ncBind := viper.GetString("nc-bind")
+	ncSend := viper.GetString("nc-send")
+	ncHex := viper.GetString("nc-hex")
+	ncStdin := viper.GetBool("nc-stdin")
+	ncTimeout := viper.GetDuration("nc-timeout")
+	ncReadTimeout := viper.GetDuration("nc-read-timeout")
+	loadTest := viper.GetBool("load-test")
+	loadURL := viper.GetString("load-url")
+	loadMethod := viper.GetString("load-method")
+	loadDuration := viper.GetDuration("load-duration")
+	loadConcurrency := viper.GetInt("load-concurrency")
+	loadRate := viper.GetInt("load-rate")
+	loadProxy := viper.GetString("load-proxy")
+
+	if loadTest {
+		if loadURL == "" {
+			fmt.Fprintln(os.Stderr, "--load-url is required with --load-test")
+			os.Exit(2)
+		}
+		load, err := network.RunLoadTest(network.LoadTestConfig{URL: loadURL, Method: loadMethod, ProxyURL: loadProxy, Duration: loadDuration, Concurrency: loadConcurrency, Rate: loadRate})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "load test error: %v\n", err)
+			os.Exit(1)
+		}
+		res := &output.Result{LoadTest: &output.LoadTestResult{Requests: load.Requests, Succeeded: load.Succeeded, Failed: load.Failed, Blocked: load.Blocked, StatusCodes: load.StatusCodes, Backends: load.Backends, MinLatencyMs: load.MinLatencyMs, AvgLatencyMs: load.AvgLatencyMs, MaxLatencyMs: load.MaxLatencyMs, ErrorSamples: load.ErrorSamples, FirewallSignals: load.FirewallSignals}}
+		format := "text"
+		if jsonOutput {
+			format = "json"
+		} else if tomlOutput {
+			format = "toml"
+		}
+		if err := output.PrintWithOptions(res, format, colorOutput, verboseOutput, terseOutput); err != nil {
+			fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if ncMode {
+		if ncPort == 0 {
+			ncPort = tcpPort
+		}
+		if ncSend != "" && ncHex != "" {
+			fmt.Fprintln(os.Stderr, "--nc-send and --nc-hex cannot be used together")
+			os.Exit(2)
+		}
+		payload := []byte(ncSend)
+		if ncHex != "" {
+			var err error
+			payload, err = network.DecodeHexPayload(ncHex)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Invalid --nc-hex: %v\n", err)
+				os.Exit(2)
+			}
+		}
+		host := target
+		if ncListen && ncBind != "" {
+			host = ncBind
+		}
+		var stdin *os.File
+		if ncStdin {
+			stdin = os.Stdin
+		}
+		if err := network.Netcat(network.NetcatConfig{Host: host, Port: ncPort, UDP: ncUDP, Listen: ncListen, Payload: payload, Stdin: stdin, Output: os.Stdout, Timeout: ncTimeout, ReadTimeout: ncReadTimeout}); err != nil {
+			fmt.Fprintf(os.Stderr, "netcat error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if initDB && dbPath != "" {
 		if err := db.InitDB(dbPath); err != nil {
