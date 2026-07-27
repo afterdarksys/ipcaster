@@ -2,12 +2,17 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"regexp"
-	"time"
 	"ipcaster/internal/network"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
 )
 
 type ExecutionResult struct {
@@ -94,6 +99,49 @@ func executeConnect(target string, port int, policy *Policy, res *ExecutionResul
 				res.Logs = append(res.Logs, fmt.Sprintf("Hex decode failed: %v", err))
 				return
 			}
+		case "send_urlencoded":
+			decoded, err := url.QueryUnescape(step.Data)
+			if err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("URL decode failed: %v", err))
+				return
+			}
+			if _, err = conn.Write([]byte(decoded)); err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Send URL failed: %v", err))
+				return
+			}
+		case "send_escaped":
+			decoded, err := strconv.Unquote(`"` + step.Data + `"`)
+			if err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Escape decode failed: %v", err))
+				return
+			}
+			if _, err = conn.Write([]byte(decoded)); err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Send escaped failed: %v", err))
+				return
+			}
+		case "send_gzip":
+			var z bytes.Buffer
+			zw := gzip.NewWriter(&z)
+			_, _ = zw.Write([]byte(step.Data))
+			if err := zw.Close(); err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("gzip failed: %v", err))
+				return
+			}
+			if z.Len() > 1<<20 {
+				res.Success = false
+				res.Logs = append(res.Logs, "gzip output exceeds 1 MiB")
+				return
+			}
+			if _, err = conn.Write(z.Bytes()); err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Send gzip failed: %v", err))
+				return
+			}
 			_, err = conn.Write(decoded)
 			if err != nil {
 				res.Success = false
@@ -132,6 +180,35 @@ func executeConnect(target string, port int, policy *Policy, res *ExecutionResul
 			if !matched {
 				res.Success = false
 				return
+			}
+		case "expect_hex", "expect_base64":
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Expect decode failed: %v", err))
+				return
+			}
+			var decoded []byte
+			if step.Action == "expect_hex" {
+				decoded, err = hex.DecodeString(strings.TrimSpace(line))
+			} else {
+				decoded, err = base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+			}
+			if err != nil {
+				res.Success = false
+				res.Logs = append(res.Logs, fmt.Sprintf("Decode failed: %v", err))
+				return
+			}
+			if step.Pattern != "" {
+				ok, _ := regexp.Match(step.Pattern, decoded)
+				if !ok {
+					res.Success = false
+					res.Logs = append(res.Logs, "Decoded response did not match")
+					return
+				}
+			}
+			if step.SaveAs != "" {
+				res.Captured[step.SaveAs] = string(decoded)
 			}
 		case "read_all":
 			buf := make([]byte, 4096)
