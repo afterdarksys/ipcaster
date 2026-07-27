@@ -41,14 +41,18 @@ func Ping(target string, count int, timeout time.Duration) (*PingStats, error) {
 	}
 
 	// Try privileged ICMP first
-	conn, err := icmp.ListenPacket(network, "0.0.0.0")
+	bindAddr := "0.0.0.0"
+	if isIPv6 {
+		bindAddr = "::"
+	}
+	conn, err := icmp.ListenPacket(network, bindAddr)
 	if err != nil {
 		// Fallback to unprivileged datagram ICMP if supported (macOS/Linux)
 		network = "udp4"
 		if isIPv6 {
 			network = "udp6"
 		}
-		conn, err = icmp.ListenPacket(network, "0.0.0.0")
+		conn, err = icmp.ListenPacket(network, bindAddr)
 		if err != nil {
 			return nil, fmt.Errorf("failed to listen for ICMP (requires root or unprivileged ICMP support): %w", err)
 		}
@@ -121,9 +125,6 @@ func Ping(target string, count int, timeout time.Duration) (*PingStats, error) {
 			continue
 		}
 
-		rtt := time.Since(start).Seconds() * 1000
-		latencies = append(latencies, rtt)
-
 		var rm *icmp.Message
 		if isIPv6 {
 			rm, err = icmp.ParseMessage(58, reply[:n]) // Protocol 58 for IPv6-ICMP
@@ -134,15 +135,22 @@ func Ping(target string, count int, timeout time.Duration) (*PingStats, error) {
 			continue
 		}
 
-		switch rm.Type {
-		case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
-			stats.Received++
-			if rtt < stats.MinLatencyMs {
-				stats.MinLatencyMs = rtt
-			}
-			if rtt > stats.MaxLatencyMs {
-				stats.MaxLatencyMs = rtt
-			}
+		if rm.Type != ipv4.ICMPTypeEchoReply && rm.Type != ipv6.ICMPTypeEchoReply {
+			continue
+		}
+		echo, ok := rm.Body.(*icmp.Echo)
+		if !ok || echo.ID != os.Getpid()&0xffff || echo.Seq != i+1 {
+			continue
+		}
+
+		rtt := time.Since(start).Seconds() * 1000
+		latencies = append(latencies, rtt)
+		stats.Received++
+		if rtt < stats.MinLatencyMs {
+			stats.MinLatencyMs = rtt
+		}
+		if rtt > stats.MaxLatencyMs {
+			stats.MaxLatencyMs = rtt
 		}
 
 		time.Sleep(100 * time.Millisecond)

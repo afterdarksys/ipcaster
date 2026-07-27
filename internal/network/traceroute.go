@@ -61,7 +61,11 @@ func traceICMP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, erro
 	}
 
 	// Try privileged ICMP
-	conn, err := icmp.ListenPacket(network, "0.0.0.0")
+	bindAddr := "0.0.0.0"
+	if isIPv6 {
+		bindAddr = "::"
+	}
+	conn, err := icmp.ListenPacket(network, bindAddr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen for ICMP: %w", err)
 	}
@@ -92,7 +96,7 @@ func traceICMP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, erro
 		if isIPv6 {
 			msgType = ipv6.ICMPTypeEchoRequest
 		}
-		
+
 		msg := icmp.Message{
 			Type: msgType,
 			Code: 0,
@@ -114,11 +118,11 @@ func traceICMP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, erro
 		}
 
 		hop := output.Hop{TTL: ttl, Timeout: true}
-		
+
 		conn.SetReadDeadline(time.Now().Add(cfg.Timeout))
 		reply := make([]byte, 1500)
 		n, peer, err := conn.ReadFrom(reply)
-		
+
 		if err == nil {
 			var peerIP string
 			switch p := peer.(type) {
@@ -145,7 +149,7 @@ func traceICMP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, erro
 		if !hop.Timeout && hop.IP == ip.String() {
 			break
 		}
-		
+
 		// Parse message to see if it's echo reply (reached target) or time exceeded
 		if err == nil {
 			var rm *icmp.Message
@@ -154,8 +158,10 @@ func traceICMP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, erro
 			} else {
 				rm, err = icmp.ParseMessage(1, reply[:n])
 			}
-			if err == nil && (rm.Type == ipv4.ICMPTypeEchoReply || rm.Type == ipv6.ICMPTypeEchoReply) {
-				break
+			if err == nil {
+				if echo, ok := rm.Body.(*icmp.Echo); ok && echo.ID == os.Getpid()&0xffff && echo.Seq == ttl && (rm.Type == ipv4.ICMPTypeEchoReply || rm.Type == ipv6.ICMPTypeEchoReply) {
+					break
+				}
 			}
 		}
 	}
@@ -170,7 +176,11 @@ func traceUDP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 	}
 
 	// Try privileged ICMP Listener to catch Time Exceeded
-	conn, err := icmp.ListenPacket(network, "0.0.0.0")
+	bindAddr := "0.0.0.0"
+	if isIPv6 {
+		bindAddr = "::"
+	}
+	conn, err := icmp.ListenPacket(network, bindAddr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen for ICMP (required for UDP traceroute): %w", err)
 	}
@@ -185,7 +195,7 @@ func traceUDP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 		if isIPv6 {
 			udpNetwork = "udp6"
 		}
-		
+
 		targetAddr := fmt.Sprintf("%s:%d", ip.String(), port+ttl)
 		udpConn, err := net.Dial(udpNetwork, targetAddr)
 		if err != nil {
@@ -214,7 +224,7 @@ func traceUDP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 		}
 
 		hop := output.Hop{TTL: ttl, Timeout: true}
-		
+
 		conn.SetReadDeadline(time.Now().Add(cfg.Timeout))
 		reply := make([]byte, 1500)
 		for {
@@ -230,7 +240,7 @@ func traceUDP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 			} else {
 				rm, err = icmp.ParseMessage(1, reply[:n])
 			}
-			
+
 			if err != nil {
 				continue
 			}
@@ -306,12 +316,12 @@ func traceTCP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 	}
 
 	var hops []output.Hop
-	dstPort := uint16(80) 
+	dstPort := uint16(80)
 
 	for ttl := 1; ttl <= cfg.MaxHops; ttl++ {
 		srcPort := uint16(33434 + ttl)
 		tcpHeader := buildTCPSYN(localIP, ip, srcPort, dstPort, uint32(ttl*1000))
-		
+
 		ipHeader := &ipv4.Header{
 			Version:  ipv4.Version,
 			Len:      ipv4.HeaderLen,
@@ -328,10 +338,10 @@ func traceTCP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 		}
 
 		hop := output.Hop{TTL: ttl, Timeout: true}
-		
+
 		conn.SetReadDeadline(time.Now().Add(cfg.Timeout))
 		reply := make([]byte, 1500)
-		
+
 		for {
 			n, peer, err := conn.ReadFrom(reply)
 			if err != nil {
@@ -429,8 +439,18 @@ func calculateChecksum(data []byte) uint16 {
 	if len(data)%2 == 1 {
 		sum += uint32(data[len(data)-1]) << 8
 	}
-	for sum >> 16 > 0 {
+	for sum>>16 > 0 {
 		sum = (sum & 0xffff) + (sum >> 16)
 	}
 	return ^uint16(sum)
+}
+
+// ChecksumValid reports whether an Internet checksum-protected packet is valid.
+// It accepts an even or odd-length packet and is useful for validating captured
+// ICMP/TCP/UDP probes before classifying a response.
+func ChecksumValid(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	return calculateChecksum(data) == 0
 }

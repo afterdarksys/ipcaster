@@ -214,3 +214,55 @@ The current implementation is a rough prototype with limited capabilities:
 - External API integrations need API keys (provide graceful fallbacks)
 - Large lookup databases (GeoIP) should be optional downloads
 - Consider binary size with embedded databases vs runtime downloads
+
+## Packet Capture and Replay
+
+- [ ] Add CLI flags for `--pcap-read` and `--pcap-replay`
+- [ ] Decode Ethernet, VLAN, IPv4, IPv6, TCP, UDP, and ICMP headers
+- [ ] Support pcapng in addition to classic libpcap
+- [ ] Add BPF-style capture filtering
+- [ ] Preserve packet timing during replay
+- [ ] Add replay rate limiting, packet-count limits, and dry-run mode
+- [ ] Add replay safety checks for destination/interface scope
+- [ ] Report malformed packets and checksum failures
+
+## Transport and Firewall Diagnostics
+
+- [ ] Correlate probes and responses across TCP, UDP, and ICMP
+- [ ] Distinguish timeout, firewall drop, TCP reset, refusal, and unreachable errors
+- [ ] Add configurable retries and confidence scores for `closed` vs `filtered`
+- [ ] Compare firewall behavior across TCP/UDP/ICMP probes
+- [ ] Add service fingerprinting for HTTP, SSH, SMTP, DNS, and TLS
+- [ ] Add TLS certificate inspection, protocol negotiation, and expiry warnings
+- [ ] Add TCP SYN/ACK/RST flag controls
+- [ ] Add UDP payload and ICMP message-type controls
+- [ ] Add packet synthesis with configurable TTL, ports, flags, and payloads
+
+## Path, MTU, and Routing Analysis
+
+- [ ] Implement PMTU discovery and fragmentation detection
+- [ ] Add route-path visualization from traceroute and PCAP data
+- [ ] Detect middleboxes, NAT, asymmetric paths, and rate limiting
+- [ ] Improve TCP, UDP, and ICMP traceroute response matching
+- [ ] Synthesize routing-protocol packets in a safe offline/test mode
+- [ ] Add BGP session and route-advertisement analysis
+- [ ] Improve OSPF, IS-IS, and RIP detection using packet/process evidence
+
+## Output, Performance, and Safety
+
+- [ ] Export reports as JSON, TOML, CSV, and structured PCAP metadata
+- [ ] Add structured debug logs and trace IDs
+- [ ] Add bounded worker pools and cancellation for large port ranges
+- [ ] Detect raw-socket capabilities before starting privileged operations
+- [ ] Add explicit privilege warnings and non-root fallbacks
+- [ ] Add configuration validation and mutually-exclusive flag checks
+
+## Testing and Quality
+
+- [ ] Add generated-packet unit tests for TCP/UDP/ICMP checksums
+- [ ] Add synthetic PCAP fixtures and replay tests
+- [ ] Add integration tests for TCP, UDP, ICMP, TLS, and firewall classifications
+- [ ] Add IPv4/IPv6 coverage across all probes
+- [ ] Add deterministic tests for port parsing and output modes
+- [ ] Add fuzz tests for PCAP parsing and protocol decoders
+- [ ] Add performance benchmarks for port walking and packet replay

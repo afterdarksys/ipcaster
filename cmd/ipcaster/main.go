@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -27,8 +28,14 @@ import (
 func main() {
 	pflag.Bool("json", false, "Output results in JSON format")
 	pflag.Bool("toml", false, "Output results in TOML format")
+	pflag.Bool("color", false, "Use ANSI colors in text output")
+	pflag.Bool("debug", false, "Enable debug diagnostics on stderr")
+	pflag.Bool("verbose", false, "Include detailed human-readable output")
+	pflag.Bool("terse", false, "Print compact human-readable output")
+	pflag.Bool("tcp", false, "Enable TCP connectivity probing")
+	pflag.Int("tcp-port", 443, "TCP port used with --tcp")
 	pflag.String("target", "1.1.1.1", "Target IP or Hostname to test")
-	
+
 	pflag.Bool("initdb", false, "Initialize the SQLite database schema")
 	pflag.String("db", "", "Path to SQLite database to store scan results")
 
@@ -36,9 +43,10 @@ func main() {
 	pflag.Bool("traceroute", false, "Execute traceroute to target")
 	pflag.String("traceroute-proto", "icmp", "Traceroute protocol (icmp, udp, tcp)")
 	pflag.Int("traceroute-hops", 30, "Max hops for traceroute")
-	
+
 	pflag.String("scan", "", "Scan protocol (tcp, udp, etc.)")
 	pflag.Int("service", 0, "Service port to scan")
+	pflag.String("ports", "", "TCP ports to scan (e.g. 1-1024,22,80)")
 	pflag.String("policy", "", "Path to policy.json for advanced L7 scanning")
 	pflag.String("plugins", "", "Path to directory containing .star plugin scripts")
 	pflag.String("config", "", "Path to config file")
@@ -59,8 +67,14 @@ func main() {
 
 	jsonOutput := viper.GetBool("json")
 	tomlOutput := viper.GetBool("toml")
+	colorOutput := viper.GetBool("color")
+	debugOutput := viper.GetBool("debug")
+	verboseOutput := viper.GetBool("verbose")
+	terseOutput := viper.GetBool("terse")
+	tcpProbe := viper.GetBool("tcp")
+	tcpPort := viper.GetInt("tcp-port")
 	target := viper.GetString("target")
-	
+
 	initDB := viper.GetBool("initdb")
 	dbPath := viper.GetString("db")
 
@@ -68,11 +82,12 @@ func main() {
 	runTraceroute := viper.GetBool("traceroute")
 	traceProto := viper.GetString("traceroute-proto")
 	traceMaxHops := viper.GetInt("traceroute-hops")
-	
+
 	scanMode := viper.GetString("scan")
 	servicePort := viper.GetInt("service")
 	policyFile := viper.GetString("policy")
 	pluginDir := viper.GetString("plugins")
+	portsSpec := viper.GetString("ports")
 
 	if initDB && dbPath != "" {
 		if err := db.InitDB(dbPath); err != nil {
@@ -89,6 +104,9 @@ func main() {
 	}
 
 	res := &output.Result{}
+	if debugOutput {
+		fmt.Fprintf(os.Stderr, "debug: target=%s tcp=%t tcp_port=%d\n", target, tcpProbe, tcpPort)
+	}
 
 	// Resolve IP for BGP/Traceroute
 	targetIP := target
@@ -106,14 +124,14 @@ func main() {
 		for i := range policyDoc.Policies {
 			// Using pointer to actual policy
 			p := &policyDoc.Policies[i]
-			// Only run matching policy if scan arguments provided, or run all if none 
+			// Only run matching policy if scan arguments provided, or run all if none
 			if scanMode == "" || p.Protocol == scanMode {
 				// Inject port if overridden
 				if servicePort != 0 {
 					p.Ports = []int{servicePort}
 				}
 				results := scanner.ExecutePolicy(target, p)
-				
+
 				// Convert to map for JSON generic output
 				for _, r := range results {
 					resMap := map[string]interface{}{
@@ -137,6 +155,9 @@ func main() {
 
 		res.Tunnel = tunnel.Test()
 		res.Unicast = unicast.Test(target)
+		if tcpProbe {
+			res.PortScan = network.ScanPorts(target, []int{tcpPort}, 2*time.Second)
+		}
 
 		if runTraceroute {
 			cfg := network.TracerouteConfig{
@@ -162,6 +183,9 @@ func main() {
 		res.DNS = dns.Test(target)
 		res.CDN = cdn.Test(target)
 		res.L7 = l7.Test(target)
+		if portsSpec != "" {
+			res.PortScan = network.ScanPorts(target, parsePorts(portsSpec), 500*time.Millisecond)
+		}
 	}
 
 	// Run Plugins
@@ -183,8 +207,25 @@ func main() {
 		}
 	}
 
-	if err := output.Print(res, format); err != nil {
+	if err := output.PrintWithOptions(res, format, colorOutput, verboseOutput, terseOutput); err != nil {
 		fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func parsePorts(spec string) []int {
+	var out []int
+	for _, part := range strings.Split(spec, ",") {
+		var a, b int
+		if _, e := fmt.Sscanf(strings.TrimSpace(part), "%d-%d", &a, &b); e == nil {
+			for p := a; p <= b && p <= 65535; p++ {
+				if p > 0 {
+					out = append(out, p)
+				}
+			}
+		} else if _, e := fmt.Sscanf(strings.TrimSpace(part), "%d", &a); e == nil && a > 0 && a <= 65535 {
+			out = append(out, a)
+		}
+	}
+	return out
 }

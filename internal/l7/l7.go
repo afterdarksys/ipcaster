@@ -9,12 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"ipcaster/internal/network"
 	"ipcaster/internal/output"
 )
 
 func Test(target string) *output.L7Result {
 	res := &output.L7Result{}
-	
+
 	targetURL := target
 	if !strings.HasPrefix(target, "http") {
 		targetURL = "https://" + target
@@ -39,7 +40,7 @@ func Test(target string) *output.L7Result {
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 
 	client := &http.Client{Transport: tr, Timeout: 3 * time.Second}
-	
+
 	resp, err := client.Get(targetURL)
 	if err == nil {
 		res.HTTPStatus = resp.StatusCode

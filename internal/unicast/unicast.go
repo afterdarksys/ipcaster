@@ -26,6 +26,10 @@ func Test(target string) *output.UnicastResult {
 		res.JitterMs = stats.JitterMs
 		return res
 	}
+	if stats != nil {
+		// Preserve the ICMP loss figure even when TCP proves the host reachable.
+		res.PacketLoss = stats.PacketLoss
+	}
 
 	// If ICMP ping failed or 100% loss, fallback to TCP (maybe blocked by firewall)
 	// For fallback, we only calculate basic Reachable and LatencyMs

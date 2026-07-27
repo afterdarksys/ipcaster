@@ -3,20 +3,28 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 type Result struct {
-	Unicast       *UnicastResult            `json:"unicast,omitempty" toml:"unicast,omitempty"`
-	DNS           *DNSResult                `json:"dns,omitempty" toml:"dns,omitempty"`
-	Anycast       *AnycastResult            `json:"anycast,omitempty" toml:"anycast,omitempty"`
-	CDN           *CDNResult                `json:"cdn,omitempty" toml:"cdn,omitempty"`
-	L7            *L7Result                 `json:"l7,omitempty" toml:"l7,omitempty"`
-	Tunnel        *TunnelResult             `json:"tunnel,omitempty" toml:"tunnel,omitempty"`
-	Routing       *RoutingResult            `json:"routing,omitempty" toml:"routing,omitempty"`
-	PolicyResults []map[string]interface{} `json:"policy_results,omitempty" toml:"policy_results,omitempty"`
-	PluginFindings []string                `json:"plugin_findings,omitempty" toml:"plugin_findings,omitempty"`
+	Unicast        *UnicastResult           `json:"unicast,omitempty" toml:"unicast,omitempty"`
+	DNS            *DNSResult               `json:"dns,omitempty" toml:"dns,omitempty"`
+	Anycast        *AnycastResult           `json:"anycast,omitempty" toml:"anycast,omitempty"`
+	CDN            *CDNResult               `json:"cdn,omitempty" toml:"cdn,omitempty"`
+	L7             *L7Result                `json:"l7,omitempty" toml:"l7,omitempty"`
+	Tunnel         *TunnelResult            `json:"tunnel,omitempty" toml:"tunnel,omitempty"`
+	Routing        *RoutingResult           `json:"routing,omitempty" toml:"routing,omitempty"`
+	PolicyResults  []map[string]interface{} `json:"policy_results,omitempty" toml:"policy_results,omitempty"`
+	PluginFindings []string                 `json:"plugin_findings,omitempty" toml:"plugin_findings,omitempty"`
+	PortScan       []PortResult             `json:"port_scan,omitempty" toml:"port_scan,omitempty"`
+}
+
+type PortResult struct {
+	Port    int    `json:"port" toml:"port"`
+	State   string `json:"state" toml:"state"`
+	Service string `json:"service,omitempty" toml:"service,omitempty"`
 }
 
 type UnicastResult struct {
@@ -51,14 +59,14 @@ type DNSResult struct {
 }
 
 type AnycastResult struct {
-	IsAnycast   bool   `json:"is_anycast" toml:"is_anycast"`
-	PopID       string `json:"pop_id" toml:"pop_id"`
-	Provider    string `json:"provider" toml:"provider"`
+	IsAnycast bool   `json:"is_anycast" toml:"is_anycast"`
+	PopID     string `json:"pop_id" toml:"pop_id"`
+	Provider  string `json:"provider" toml:"provider"`
 }
 
 type CDNResult struct {
-	Detected bool   `json:"detected" toml:"detected"`
-	Name     string `json:"name" toml:"name"`
+	Detected bool              `json:"detected" toml:"detected"`
+	Name     string            `json:"name" toml:"name"`
 	Headers  map[string]string `json:"headers,omitempty" toml:"headers,omitempty"`
 }
 
@@ -101,7 +109,13 @@ type BGPInfo struct {
 	Country      string `json:"country" toml:"country"`
 }
 
-func Print(r *Result, format string) error {
+// Print renders a result in the requested format. Color is deliberately limited
+// to the human-readable text format so JSON and TOML remain valid for scripts.
+func Print(r *Result, format string, color bool) error {
+	return PrintWithOptions(r, format, color, false, false)
+}
+
+func PrintWithOptions(r *Result, format string, color, verbose, terse bool) error {
 	var data []byte
 	var err error
 
@@ -111,8 +125,7 @@ func Print(r *Result, format string) error {
 	case "toml":
 		data, err = toml.Marshal(r)
 	default:
-		// Basic text output
-		printText(r)
+		fmt.Print(formatTextOptions(r, color, verbose, terse))
 		return nil
 	}
 
@@ -124,24 +137,67 @@ func Print(r *Result, format string) error {
 	return nil
 }
 
-func printText(r *Result) {
-	fmt.Println("=== IP Caster Results ===")
+func formatText(r *Result, color bool) string {
+	return formatTextOptions(r, color, false, false)
+}
+
+func formatTextOptions(r *Result, color, verbose, terse bool) string {
+	var b strings.Builder
+	header := func(s string) string { return style(s, "1;36", color) }
+	section := func(s string) string { return style(s, "1;33", color) }
+	status := func(ok bool) string {
+		if ok {
+			return style("true", "32", color)
+		}
+		return style("false", "31", color)
+	}
+
+	fmt.Fprintln(&b, header("=== IP Caster Results ==="))
+	if terse {
+		if r.Unicast != nil {
+			fmt.Fprintf(&b, "reachable=%t latency_ms=%.2f packet_loss=%.1f\n", r.Unicast.Reachable, r.Unicast.LatencyMs, r.Unicast.PacketLoss)
+		}
+		return b.String()
+	}
 	if r.Unicast != nil {
-		fmt.Printf("[Unicast] Target: %s, Reachable: %v, Latency: %.2fms\n", r.Unicast.Target, r.Unicast.Reachable, r.Unicast.LatencyMs)
+		fmt.Fprintf(&b, "%s Target: %s, Reachable: %s, Latency: %.2fms, Loss: %.1f%%\n", section("[Unicast]"), r.Unicast.Target, status(r.Unicast.Reachable), r.Unicast.LatencyMs, r.Unicast.PacketLoss)
 	}
 	if r.DNS != nil {
-		fmt.Printf("[DNS] LB Detected: %v, Records: %v\n", r.DNS.LBDetected, r.DNS.Records)
+		fmt.Fprintf(&b, "%s LB Detected: %s, GeoDNS: %s, Records: %v\n", section("[DNS]"), status(r.DNS.LBDetected), status(r.DNS.IsGeoDNS), r.DNS.Records)
 	}
 	if r.Anycast != nil {
-		fmt.Printf("[Anycast] Detected: %v, Provider: %s, PoP: %s\n", r.Anycast.IsAnycast, r.Anycast.Provider, r.Anycast.PopID)
+		fmt.Fprintf(&b, "%s Detected: %s, Provider: %s, PoP: %s\n", section("[Anycast]"), status(r.Anycast.IsAnycast), r.Anycast.Provider, r.Anycast.PopID)
 	}
 	if r.CDN != nil {
-		fmt.Printf("[CDN] Detected: %v, Name: %s\n", r.CDN.Detected, r.CDN.Name)
+		fmt.Fprintf(&b, "%s Detected: %s, Name: %s\n", section("[CDN]"), status(r.CDN.Detected), r.CDN.Name)
 	}
 	if r.Routing != nil {
-		fmt.Printf("[Routing] Gateway: %s, Protocols: %v\n", r.Routing.DefaultGateway, r.Routing.Protocols)
+		fmt.Fprintf(&b, "%s Gateway: %s, Protocols: %v\n", section("[Routing]"), r.Routing.DefaultGateway, r.Routing.Protocols)
 	}
 	if r.Tunnel != nil {
-		fmt.Printf("[Tunnel] ZeroTier: %v, Interfaces: %v\n", r.Tunnel.HasZeroTier, r.Tunnel.Interfaces)
+		fmt.Fprintf(&b, "%s ZeroTier: %s, WireGuard: %s, Tailscale: %s, Interfaces: %v\n", section("[Tunnel]"), status(r.Tunnel.HasZeroTier), status(r.Tunnel.HasWireGuard), status(r.Tunnel.HasTailscale), r.Tunnel.Interfaces)
 	}
+	if r.L7 != nil {
+		fmt.Fprintf(&b, "%s HTTP: %d, TLS: %s, Protocol: %s, HTTP/3: %s\n", section("[L7]"), r.L7.HTTPStatus, status(r.L7.TLSEnabled), r.L7.Protocol, status(r.L7.SupportsH3))
+	}
+	for _, policy := range r.PolicyResults {
+		fmt.Fprintf(&b, "%s %v\n", section("[Policy]"), policy)
+	}
+	for _, finding := range r.PluginFindings {
+		fmt.Fprintf(&b, "%s %s\n", section("[Plugin]"), finding)
+	}
+	for _, port := range r.PortScan {
+		fmt.Fprintf(&b, "%s %d: %s\n", section("[Port]"), port.Port, port.State)
+	}
+	if verbose && r.Unicast != nil {
+		fmt.Fprintf(&b, "[Unicast details] Protocol: %s, Min: %.2fms, Max: %.2fms, Jitter: %.2fms\n", r.Unicast.Protocol, r.Unicast.MinLatencyMs, r.Unicast.MaxLatencyMs, r.Unicast.JitterMs)
+	}
+	return b.String()
+}
+
+func style(value, code string, enabled bool) string {
+	if !enabled {
+		return value
+	}
+	return "\x1b[" + code + "m" + value + "\x1b[0m"
 }
