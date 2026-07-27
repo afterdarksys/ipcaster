@@ -30,3 +30,9 @@ go.work
 # OS
 .DS_Store
 Thumbs.db
+
+# AI
+.omc
+.codex
+.claude
+
