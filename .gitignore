@@ -1,5 +1,6 @@
 # Binaries
-ipcaster
+/ipcaster
+/bin/
 *.exe
 *.exe~
 *.dll

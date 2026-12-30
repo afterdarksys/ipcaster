@@ -9,16 +9,16 @@ IPCaster is a Go network-diagnostics tool (single module `ipcaster`, Go 1.25) th
 ## Commands
 
 ```bash
-go build -o ipcaster ./cmd/ipcaster
+go build -o bin/ipcaster ./cmd/ipcaster
 go run ./cmd/ipcaster --target 1.1.1.1
 go run ./cmd/ipcaster --target example.com --json   # also --toml
 ```
 
-There is no Makefile and no `_test.go` files. Some probes (ICMP ping, traceroute) require root; the design falls back to TCP-based methods without privileges. Flags are parsed via `pflag`/`viper`.
+Run `go test ./...` and `go vet ./...`. See README.md for offline capture options and the PacketCats synchronization workflow. Some probes (ICMP ping, traceroute) require root; the design falls back to TCP-based methods without privileges. Flags are parsed via `pflag`/`viper`.
 
 ## Architecture
 
-The entry point `cmd/ipcaster/main.go` orchestrates a set of independent probe modules under `internal/`, each responsible for one analysis domain:
+Offline mode uses `internal/capture` and the PacketCats snapshot in `internal/analysis`. The entry point `cmd/ipcaster/main.go` orchestrates a set of independent probe modules under `internal/`, each responsible for one analysis domain:
 
 - `unicast/`, `network/` — reachability, ping statistics, traceroute.
 - `anycast/`, `routing/` — anycast inference and routing-daemon/BGP intelligence.

@@ -32,8 +32,11 @@ func TestNetcatTCPClientPayload(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		buf := make([]byte, 3)
-		_, _ = io.ReadFull(conn, buf)
+		buf := make([]byte, len("ping"))
+		if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ping" {
+			t.Errorf("request = %q, err = %v", buf, err)
+			return
+		}
 		_, _ = conn.Write([]byte("pong"))
 	}()
 	var output bytes.Buffer

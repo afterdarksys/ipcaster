@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ipcaster/internal/anycast"
+	"ipcaster/internal/capture"
 	"ipcaster/internal/cdn"
 	"ipcaster/internal/db"
 	"ipcaster/internal/dns"
@@ -71,6 +72,11 @@ func main() {
 	pflag.Bool("ntp", false, "Query the target as an NTP server")
 	pflag.Int("ntp-port", 123, "UDP port used with --ntp")
 	pflag.Duration("ntp-timeout", 5*time.Second, "NTP response timeout")
+	pflag.String("pcap-read", "", "Analyze a PCAP or PCAPNG file offline (- for stdin)")
+	pflag.String("pcap-filter", "", "BPF capture filter (requires libpcap build)")
+	pflag.Int("pcap-limit", 10000, "Maximum matching packets to analyze (1-100000)")
+	pflag.Int("pcap-initial-ttl", 0, "Known starting TTL or hop limit (0 disables hop estimates)")
+	pflag.String("pcap-format", "", "Packet export only: csv, markdown, timeline or yaml")
 	pflag.Parse()
 
 	viper.BindPFlags(pflag.CommandLine)
@@ -128,6 +134,37 @@ func main() {
 	ntpProbe := viper.GetBool("ntp")
 	ntpPort := viper.GetInt("ntp-port")
 	ntpTimeout := viper.GetDuration("ntp-timeout")
+
+	path := viper.GetString("pcap-read")
+	if path != "" {
+		export := viper.GetString("pcap-format")
+		switch export {
+		case "", "csv", "markdown", "timeline", "yaml":
+		default:
+			fmt.Fprintln(os.Stderr, "unsupported --pcap-format")
+			os.Exit(2)
+		}
+		liveMode := ntpProbe || loadTest || ncMode || tcpProbe || runTraceroute ||
+			scanMode != "" || portsSpec != "" || policyFile != "" || pflag.CommandLine.Changed("target")
+		conflictingOutput := jsonOutput && tomlOutput || export != "" && (jsonOutput || tomlOutput || pluginDir != "")
+		if liveMode || initDB || conflictingOutput {
+			fmt.Fprintln(os.Stderr, "--pcap-read is offline only. Choose one output format and use plugins only with full reports.")
+			os.Exit(2)
+		}
+		result, err := readCapture(path)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Capture error:", err)
+			os.Exit(1)
+		}
+		printReport(&output.Result{Capture: result}, "pcap:"+path)
+		return
+	}
+	for _, key := range []string{"pcap-read", "pcap-filter", "pcap-limit", "pcap-initial-ttl", "pcap-format"} {
+		if pflag.CommandLine.Changed(key) || viper.InConfig(key) {
+			fmt.Fprintln(os.Stderr, "capture options require a nonempty --pcap-read")
+			os.Exit(2)
+		}
+	}
 
 	if ntpProbe {
 		ntpResult, err := network.QueryNTP(network.NTPConfig{Server: target, Port: ntpPort, Timeout: ntpTimeout})
@@ -309,7 +346,12 @@ func main() {
 		}
 	}
 
-	// Run Plugins
+	printReport(res, target)
+}
+
+func printReport(res *output.Result, target string) {
+	pluginDir := viper.GetString("plugins")
+	dbPath := viper.GetString("db")
 	if pluginDir != "" {
 		if err := plugin.Run(pluginDir, res); err != nil {
 			fmt.Fprintf(os.Stderr, "Plugin Error: %v\n", err)
@@ -319,19 +361,31 @@ func main() {
 
 	// Output
 	format := "text"
-	if jsonOutput {
+	if viper.GetBool("json") {
 		format = "json"
-	} else if tomlOutput {
+	} else if viper.GetBool("toml") {
 		format = "toml"
 	}
 
 	if dbPath != "" {
+		if err := db.InitDB(dbPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if err := db.SaveResult(dbPath, target, res); err != nil {
 			fmt.Fprintf(os.Stderr, "Error saving result to DB: %v\n", err)
+			os.Exit(1)
 		}
 	}
 
-	if err := output.PrintWithOptions(res, format, colorOutput, verboseOutput, terseOutput); err != nil {
+	if res.Capture != nil && viper.GetString("pcap-format") != "" {
+		if err := res.Capture.Write(os.Stdout, viper.GetString("pcap-format")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := output.PrintWithOptions(res, format, viper.GetBool("color"), viper.GetBool("verbose"), viper.GetBool("terse")); err != nil {
 		fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
 		os.Exit(1)
 	}
@@ -352,4 +406,17 @@ func parsePorts(spec string) []int {
 		}
 	}
 	return out
+}
+
+func readCapture(path string) (*capture.Result, error) {
+	f := os.Stdin
+	if path != "-" {
+		var err error
+		f, err = os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+	}
+	return capture.Read(f, capture.Options{Limit: viper.GetInt("pcap-limit"), InitialTTL: viper.GetInt("pcap-initial-ttl"), Filter: viper.GetString("pcap-filter")})
 }

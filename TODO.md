@@ -1,49 +1,8 @@
 # IPCaster TODO - Capability Improvements
 
-## Current State Assessment
-
-The current implementation is a rough prototype with limited capabilities:
-
-### Existing Issues
-
-**Routing Module** (`internal/routing/routing.go:14`)
-- Protocol detection is broken - tries TCP connect to BGP port 179 when it should check for routing daemon processes
-- OSPF/ISIS detection impossible with current approach (not TCP-based)
-- Missing actual BGP session analysis
-
-**Anycast Module** (`internal/anycast/anycast.go:12`)
-- Hardcoded to Cloudflare 1.1.1.1 only
-- Completely useless for general anycast detection
-- No actual topology analysis
-
-**Unicast Module** (`internal/unicast/unicast.go:13`)
-- Just TCP handshake to ports 443/80, not real ICMP ping
-- Has `PacketLoss` field but never populates it
-- No jitter, no statistics, no IPv6
-
-**DNS Module** (`internal/dns/dns.go:12`)
-- Only does 5 lookups for round-robin detection
-- Completely misses GeoDNS patterns
-- Doesn't show actual resolvers used
-- No authoritative server checks
-
-**Tunnel Module** (`internal/tunnel/tunnel.go:10`)
-- Only detects ZeroTier by interface name pattern
-- Misses Tailscale, WireGuard, OpenVPN, IPSec
-- No cloud tunnel detection (Cloudflare Tunnel, ngrok, etc.)
-
-**CDN Module** (`internal/cdn/cdn.go:11`)
-- Only checks 3 providers with weak header heuristics
-- Misses Fastly, Bunny, StackPath, and dozens of others
-- No edge location identification
-
-**L7 Module** (`internal/l7/l7.go:12`)
-- Basic HTTP status only
-- No certificate analysis
-- No HTTP/2, HTTP/3, QUIC detection
-- Minimal filtering detection
-
----
+See [README.md](README.md) for supported capture features and build instructions.
+The roadmap below tracks remaining work. Anycast is still Cloudflare-specific,
+and differences between resolver answers alone cannot establish geographic steering.
 
 ## Required Improvements
 
@@ -217,14 +176,16 @@ The current implementation is a rough prototype with limited capabilities:
 
 ## Packet Capture and Replay
 
-- [ ] Add CLI flags for `--pcap-read` and `--pcap-replay`
+- [x] Add offline `--pcap-read` mode with bounded reports and stdin
+- [ ] Add `--pcap-replay`
 - [ ] Decode Ethernet, VLAN, IPv4, IPv6, TCP, UDP, and ICMP headers
-- [ ] Support pcapng in addition to classic libpcap
-- [ ] Add BPF-style capture filtering
+- [x] Support pcapng in addition to classic libpcap
+- [x] Add BPF-style capture filtering with the optional libpcap build
 - [ ] Preserve packet timing during replay
 - [ ] Add replay rate limiting, packet-count limits, and dry-run mode
 - [ ] Add replay safety checks for destination/interface scope
-- [ ] Report malformed packets and checksum failures
+- [x] Flag decode errors and truncated frames
+- [ ] Report checksum failures
 
 ## Transport and Firewall Diagnostics
 
@@ -260,7 +221,8 @@ The current implementation is a rough prototype with limited capabilities:
 ## Testing and Quality
 
 - [ ] Add generated-packet unit tests for TCP/UDP/ICMP checksums
-- [ ] Add synthetic PCAP fixtures and replay tests
+- [x] Add synthetic PCAP and PCAPNG reader fixtures
+- [ ] Add replay tests
 - [ ] Add integration tests for TCP, UDP, ICMP, TLS, and firewall classifications
 - [ ] Add IPv4/IPv6 coverage across all probes
 - [ ] Add deterministic tests for port parsing and output modes

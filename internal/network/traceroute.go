@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -196,7 +197,7 @@ func traceUDP(ip net.IP, isIPv6 bool, cfg TracerouteConfig) ([]output.Hop, error
 			udpNetwork = "udp6"
 		}
 
-		targetAddr := fmt.Sprintf("%s:%d", ip.String(), port+ttl)
+		targetAddr := net.JoinHostPort(ip.String(), strconv.Itoa(port+ttl))
 		udpConn, err := net.Dial(udpNetwork, targetAddr)
 		if err != nil {
 			return nil, err

@@ -3,12 +3,17 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+
+	"ipcaster/internal/capture"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 type Result struct {
+	Capture        *capture.Result          `json:"capture,omitempty" toml:"capture,omitempty"`
 	Unicast        *UnicastResult           `json:"unicast,omitempty" toml:"unicast,omitempty"`
 	DNS            *DNSResult               `json:"dns,omitempty" toml:"dns,omitempty"`
 	Anycast        *AnycastResult           `json:"anycast,omitempty" toml:"anycast,omitempty"`
@@ -181,6 +186,29 @@ func formatTextOptions(r *Result, color, verbose, terse bool) string {
 	}
 
 	fmt.Fprintln(&b, header("=== IP Caster Results ==="))
+	if c := r.Capture; c != nil {
+		fmt.Fprintf(&b, "%s packets=%d duplicates=%d truncated=%d decode_errors=%d limit_reached=%t\n", section("[Capture]"), len(c.Packets), c.Duplicates, c.Truncated, c.DecodeErrors, c.LimitReached)
+		if !terse {
+			fmt.Fprint(&b, "Protocols:")
+			for _, name := range slices.Sorted(maps.Keys(c.Protocols)) {
+				fmt.Fprintf(&b, " %s=%d", name, c.Protocols[name])
+			}
+			fmt.Fprintln(&b)
+			if verbose {
+				for _, row := range c.Packets {
+					fmt.Fprintf(&b, "#%s %s %s %s → %s", row["frame"], row["time"], row["protocol"], row["src"], row["dst"])
+					for _, key := range slices.Sorted(maps.Keys(row)) {
+						switch key {
+						case "frame", "time", "protocol", "src", "dst":
+							continue
+						}
+						fmt.Fprintf(&b, " %s=%s", key, row[key])
+					}
+					fmt.Fprintln(&b)
+				}
+			}
+		}
+	}
 	if terse {
 		if r.Unicast != nil {
 			fmt.Fprintf(&b, "reachable=%t latency_ms=%.2f packet_loss=%.1f\n", r.Unicast.Reachable, r.Unicast.LatencyMs, r.Unicast.PacketLoss)
